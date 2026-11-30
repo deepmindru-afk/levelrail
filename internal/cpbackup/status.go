@@ -167,6 +167,9 @@ func (s *Service) warnings(ctx context.Context, cfg store.CPDRSettings, eff Effe
 			add("escrow_same_bucket", "The escrow destination is the same bucket as the backups. Anyone who can read that bucket gets both the backup and the key to it. Use a separate destination, or keep escrow offline.")
 		}
 	}
+	if s.escrowStale(cfg) {
+		add("escrow_stale", "The escrow bundle holds an older master key. Generate a new escrow bundle, and keep the older bundles until the backups taken under the old key have aged out.")
+	}
 	if !cfg.Enabled || cfg.TargetID == "" || len(cfg.Recipients) == 0 {
 		return out
 	}
@@ -194,6 +197,15 @@ func (s *Service) warnings(ctx context.Context, cfg store.CPDRSettings, eff Effe
 		add("drill_overdue", "The restore drill is overdue.")
 	}
 	return out
+}
+
+// escrowStale compares the escrowed key with the live one; bundles made before
+// the fingerprint was recorded cannot be compared and are not flagged.
+func (s *Service) escrowStale(cfg store.CPDRSettings) bool {
+	if s.MasterFingerprint == nil || cfg.EscrowGeneratedAt.IsZero() || cfg.EscrowMasterFP == "" {
+		return false
+	}
+	return cfg.EscrowMasterFP != s.MasterFingerprint()
 }
 
 func (s *Service) sameBucket(ctx context.Context, a, b string) (bool, error) {

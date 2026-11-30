@@ -10,12 +10,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/glincker/levelrail/internal/cpbackup"
 	"github.com/glincker/levelrail/internal/objectstore"
+	"github.com/glincker/levelrail/internal/secrets"
 )
 
 const restoreUsage = `usage: levelrail restore --from <s3://bucket/key | s3://bucket/prefix/ | file> --identity <file> [flags]
@@ -66,6 +68,10 @@ func runRestore(ctx context.Context, args []string, dataDir string, stdout io.Wr
 	if err != nil {
 		return err
 	}
+	keyCheck, err := restoreKeyCheck(ctx, dataDir)
+	if err != nil {
+		return err
+	}
 	live := filepath.Join(dataDir, storeFilename)
 	if !*dryRun {
 		if inUse(ctx, live) {
@@ -73,7 +79,7 @@ func runRestore(ctx context.Context, args []string, dataDir string, stdout io.Wr
 		}
 		_, _ = fmt.Fprintln(stdout, "WARNING: the control plane must be stopped while restoring.")
 	}
-	rep, err := cpbackup.Restore(ctx, src, cpbackup.RestoreOptions{LivePath: live, Identities: ids, DryRun: *dryRun, ForceInstallID: *force, BeforeInstall: func() error {
+	rep, err := cpbackup.Restore(ctx, src, cpbackup.RestoreOptions{LivePath: live, Identities: ids, DryRun: *dryRun, ForceInstallID: *force, MasterKey: keyCheck, BeforeInstall: func() error {
 		if inUse(ctx, live) {
 			return errors.New("the control plane database became busy during the restore: stop the control plane and retry")
 		}
@@ -166,4 +172,40 @@ func inUse(ctx context.Context, path string) bool {
 	}
 	_, _ = conn.ExecContext(ctx, "ROLLBACK")
 	return false
+}
+
+// restoreKeyCheck loads the master key the restored database will start with, the same way boot does.
+func restoreKeyCheck(ctx context.Context, dataDir string) (*cpbackup.KeyCheck, error) {
+	var mk *secrets.MasterKey
+	source := "APP_MASTER_KEY"
+	if v := os.Getenv("APP_MASTER_KEY"); v != "" {
+		k, err := loadEnvMasterKey(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		mk = k
+	} else {
+		path, err := masterKeyPath(dataDir)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := os.ReadFile(path) //nolint:gosec // operator-controlled data directory path
+		if os.IsNotExist(err) {
+			return &cpbackup.KeyCheck{}, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read master key at %s: %w", path, err)
+		}
+		plain, err := openMasterKeyMaterial(ctx, string(raw), os.Getenv)
+		if err != nil {
+			return nil, fmt.Errorf("open master key at %s: %w", path, err)
+		}
+		if mk, err = secrets.LoadMasterKey(plain); err != nil {
+			return nil, fmt.Errorf("load master key at %s: %w", path, err)
+		}
+		source = path
+	}
+	return &cpbackup.KeyCheck{Source: source, Fingerprint: mk.Fingerprint(), Unwraps: func(w [][]byte) int {
+		return mk.ProbeWrappedDEKs(w).Unwrapped
+	}}, nil
 }

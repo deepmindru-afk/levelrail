@@ -123,6 +123,8 @@ type RestoreOptions struct {
 	Now            func() time.Time
 	// BeforeInstall runs just before the live database is replaced; an error aborts the restore.
 	BeforeInstall func() error
+	// MasterKey, when set, must unwrap at least one of the snapshot's wrapped data keys.
+	MasterKey *KeyCheck
 
 	hook func(stage string) error
 }
@@ -187,6 +189,13 @@ func Restore(ctx context.Context, src Source, opts RestoreOptions) (RestoreRepor
 		return rep, fmt.Errorf("%w: backup is at version %d, this binary supports up to %d", ErrNewerSchema, version, latest)
 	}
 	rep.Checks = append(rep.Checks, Check{Name: "schema_version", OK: true, Detail: fmt.Sprintf("version %d, this binary supports up to %d", version, latest)})
+	if opts.MasterKey != nil {
+		c, err := checkMasterKey(ctx, m, restored, *opts.MasterKey)
+		rep.Checks = append(rep.Checks, c)
+		if err != nil {
+			return rep, err
+		}
+	}
 	if err := checkInstall(ctx, m, restored, opts); err != nil {
 		return rep, err
 	}
@@ -283,6 +292,46 @@ func fetchAndVerify(ctx context.Context, src Source, m Manifest, work string, id
 		return mainPath, alertPath, nil
 	}
 	return "", "", fmt.Errorf("%w: unknown bundle kind %q", ErrBadManifest, m.Bundle)
+}
+
+// ErrMasterKeyMismatch means the master key in place cannot read the backup's secrets.
+var ErrMasterKeyMismatch = errors.New("the master key in place does not match this backup")
+
+// KeyCheck describes the master key a restored database will be started with.
+type KeyCheck struct {
+	// Source is where the key came from; empty means no key is in place yet.
+	Source      string
+	Fingerprint string
+	// Unwraps returns how many of wrapped unwrap under the key.
+	Unwraps func(wrapped [][]byte) int
+}
+
+func checkMasterKey(ctx context.Context, m Manifest, restored string, k KeyCheck) (Check, error) {
+	legacy := ""
+	if m.MasterKeyFP == "" {
+		legacy = "; warning: this backup predates the master key fingerprint in the manifest"
+	}
+	if k.Source == "" {
+		return Check{Name: "master_key", OK: true, Detail: "no master key in place yet: put the master key from the escrow bundle in place before starting" + legacy}, nil
+	}
+	rows, err := store.WrappedDEKsFile(ctx, restored)
+	if err != nil {
+		return Check{Name: "master_key", Detail: err.Error()}, err
+	}
+	sample := make([][]byte, 0, len(rows))
+	for _, r := range rows {
+		sample = append(sample, r.Wrapped)
+	}
+	if len(sample) == 0 {
+		return Check{Name: "master_key", OK: true, Detail: "the backup holds no stored secrets" + legacy}, nil
+	}
+	n := k.Unwraps(sample)
+	if n == 0 {
+		detail := fmt.Sprintf("none of the %d secret keys in the backup unwrap under the master key from %s (fingerprint %s, backup %s): put the master key that was active when this backup was taken in place, for example from the escrow bundle of that time, then retry",
+			len(sample), k.Source, k.Fingerprint, orUnknown(m.MasterKeyFP))
+		return Check{Name: "master_key", Detail: detail}, fmt.Errorf("%w: %s", ErrMasterKeyMismatch, detail)
+	}
+	return Check{Name: "master_key", OK: true, Detail: fmt.Sprintf("%d of %d secret keys unwrap under the master key from %s%s", n, len(sample), k.Source, legacy)}, nil
 }
 
 func checkInstall(ctx context.Context, m Manifest, restored string, opts RestoreOptions) error {

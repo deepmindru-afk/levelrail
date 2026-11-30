@@ -27,6 +27,7 @@ import (
 	"github.com/glincker/levelrail/internal/pages"
 	"github.com/glincker/levelrail/internal/release"
 	"github.com/glincker/levelrail/internal/runtimesettings"
+	"github.com/glincker/levelrail/internal/secrets"
 	"github.com/glincker/levelrail/internal/spec"
 	"github.com/glincker/levelrail/internal/store"
 	"github.com/glincker/levelrail/internal/telemetry"
@@ -264,6 +265,11 @@ func (s *bootState) loadSecretsAndNotifiers() {
 	db := s.db
 	telemetryDB := s.telemetryDB
 	secretsManager, masterKeyFilePath, err := loadSecretsManager(db, agentDataDir, secretsManagerOptions(logger)...)
+	if errors.Is(err, secrets.ErrMasterKeyMismatch) {
+		// Starting would hide every stored secret behind the wrong key, so stop with the recovery steps.
+		logger.Error("refusing to start", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
 	if err != nil {
 		// Non-fatal, like bootstrapAdmin: secrets-dependent routes fail specifically instead of refusing startup.
 		logger.Warn("secrets not configured", slog.String("error", err.Error()))

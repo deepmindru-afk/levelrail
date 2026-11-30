@@ -191,6 +191,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "accept-lost-master-key" {
+		if err := runAcceptLostMasterKey(context.Background(), os.Args[2:], dataDirFromEnv(), os.Stdout, openStore); err != nil {
+			logger.Error("accept-lost-master-key failed", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "emergency-unlock" {
 		if err := runEmergencyUnlock(context.Background(), os.Args[2:], os.Stdout, openStore); err != nil {
 			logger.Error("emergency-unlock failed", slog.String("error", err.Error()))

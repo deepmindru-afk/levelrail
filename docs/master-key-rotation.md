@@ -209,6 +209,18 @@ Fix: Set the secret again: this creates a new bound value: `levelrail-cli apps s
 
 Still stuck: Check control plane logs for slot errors: `levelrail logs --since 1h | grep "bound to a different slot"`.
 
+### Startup refuses: "the master key does not match the stored secrets"
+
+At startup the control plane tries the master key against a sample of stored data keys, and it never generates a new key while encrypted secrets exist.
+
+1. Put the original `master.key` back in the data directory (or set `APP_MASTER_KEY`), for example from the escrow bundle: `levelrail-cli control-plane-backups escrow open <bundle> --identity <file> --extract DIR`.
+2. Start the control plane again.
+3. Only if the key is lost for good: run `levelrail accept-lost-master-key --confirm secrets-are-lost`. It keeps (or creates) a key and records it as accepted, so the next start boots. Set those secrets again, then generate a new escrow bundle.
+
+`levelrail restore --dry-run` runs the same check against the backup and fails when the key in place cannot read it. On a fresh host the first start already created its own `master.key`: stop the control plane, replace that file with the `master.key` from the escrow bundle of the backup's time, then run the restore again.
+
+`accept-lost-master-key` gives each affected app a new data key; the old values of those apps stay unreadable and must be set again.
+
 ## Next steps
 
 <CardGroup cols={2}>
