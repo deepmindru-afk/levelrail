@@ -1,7 +1,7 @@
 {
-  "generated": "2026-12-24T12:26:16Z",
+  "generated": "2026-12-25T12:11:20Z",
   "repo": "deepmindru-afk/levelrail",
-  "downloads_total": 10055,
+  "downloads_total": 10067,
   "github": {
     "total_all": 0,
     "total_installable": 0,
@@ -9,15 +9,15 @@
   },
   "channels": {
     "dockerhub": {
-      "server_pulls": 10055,
-      "agent_pulls": 8791,
+      "server_pulls": 10067,
+      "agent_pulls": 8797,
       "note": "lifetime per repository, not per version"
     },
     "npm_last_month": {
-      "levelrail-cli": 7542,
-      "levelrail": 6153,
-      "@levelrail/cli": 6058,
-      "levelrail-mcp": 7116,
+      "levelrail-cli": 7518,
+      "levelrail": 6199,
+      "@levelrail/cli": 6090,
+      "levelrail-mcp": 7158,
       "note": "includes mirrors and CI"
     },
     "homebrew_core": {
